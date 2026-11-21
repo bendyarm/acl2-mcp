@@ -1022,6 +1022,30 @@ async def test_prompts_on_one_line(session_id: str) -> None:
 
 
 @pytest.mark.asyncio
+async def test_output_like_a_prompt(session_id: str, tmp_path: Path) -> None:
+    """Output that only looks like a prompt, such as "x => " from cw,
+    doesn't finish a form, so the next form isn't sent while ACL2 is still
+    working.  A form sent then would be lost to an error: ACL2 discards the
+    input waiting at the terminal after an error at the top level, here a
+    raw Lisp end of file in a file that read-object reads."""
+    bad = tmp_path / "bad.lisp"
+    bad.write_text("(a b")
+    await evaluate(session_id, f"""
+(defun rd (state)
+  (declare (xargs :mode :program :stobjs state))
+  (prog2$ (cw "~%x => ")
+          (mv-let (channel state)
+            (open-input-channel "{bad}" :object state)
+            (mv-let (eofp obj state)
+              (read-object channel state)
+              (let ((state (close-input-channel channel state)))
+                (mv eofp obj state))))))""")
+    text = await evaluate(session_id, "\n".join(
+        f'(rd state)\n(cw "AFTER-{k}~%")' for k in range(5)), 60)
+    assert [f"AFTER-{k}" for k in range(5)] == re.findall(r"AFTER-\d", text), text
+
+
+@pytest.mark.asyncio
 async def test_debugger_and_inspector_prompts(session_id: str) -> None:
     """Raw Lisp, the debugger, a nested debugger, and the inspector each end
     a reply with their own prompt, which differ between host Lisps (CCL's

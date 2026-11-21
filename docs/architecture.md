@@ -211,7 +211,12 @@ for the next reply.
   lower case letters; one that still looks like ACL2's needs `as_is`.
 - **Stepping** (`_send_units`): a unit is finished when a prompt
   candidate appears after it was sent (`candidate_seq` counts them, each
-  once, at an allowed depth).  No settle delay is needed there.
+  once, at an allowed depth).  An ACL2 prompt counts at once, with no
+  settle delay.  Other output that looks like a prompt counts only once
+  it settles: it may be ordinary output, such as `x => ` from `cw`, with
+  ACL2 still working, and a unit sent then would be lost to an error,
+  since ACL2 discards the input waiting at the terminal after an error at
+  the top level (a raw Lisp error, or an error of ACL2's reader).
 - **Stale prompts**: `_sends` counts the units sent.  A prompt seen
   before the latest send can't be that unit's, so `_flush_prompt`
   doesn't confirm it, even if it settles after the send.

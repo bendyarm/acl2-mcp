@@ -413,13 +413,15 @@ class ACL2Session:
     # Sending a command one form at a time (see _send_units).  A prompt
     # candidate is output that ends with a prompt, before it settles;
     # candidate_seq counts those at an allowed depth, each once (by where
-    # it starts in the output).  _sends counts the forms sent: a prompt
-    # seen before the latest send can't be the prompt after that form, so
-    # _flush_prompt doesn't confirm it.
+    # it starts in the output): an ACL2 prompt at once, anything else once
+    # it settles (see _note_prompt_candidate).  _sends counts the forms
+    # sent: a prompt seen before the latest send can't be the prompt after
+    # that form, so _flush_prompt doesn't confirm it.
     candidate_seq: int = 0
     _sends: int = 0
     _candidate_offset: int = -1
     _candidate_sends: int = -1
+    _candidate_counted: bool = False
     # The latest output that ended with a prompt, at any depth, as
     # (start, end, sends, prompt); see _adopt_pending_prompt
     _last_prompt_like: Optional[tuple[int, int, int, str]] = None
@@ -1289,7 +1291,12 @@ class ACL2Session:
         """Note that the output (so far) ends with TEXT, which looks like
         a prompt, in partial_line_buffer.  Counts its prompt in
         candidate_seq if it is at an allowed depth and wasn't counted
-        already (see _send_units).  Called with _chunk_lock held."""
+        already (see _send_units), at once if it is an ACL2 prompt.
+        Anything else is counted by _flush_prompt once it settles: it may
+        be output, such as "x => " from cw, while ACL2 is still working,
+        and a form sent then would be lost if ACL2 then discarded the input
+        waiting at the terminal, as it does after an error at the top
+        level.  Called with _chunk_lock held."""
         end = self._total_bytes
         start, prompt = self._partial_line_prompt(text)
         self._last_prompt_like = (start, end, self._sends, prompt)
@@ -1297,9 +1304,11 @@ class ACL2Session:
                 and start != self._candidate_offset):
             self._candidate_offset = start
             self._candidate_sends = self._sends
-            self.candidate_seq += 1
-            async with self.prompt_condition:
-                self.prompt_condition.notify_all()
+            self._candidate_counted = bool(_ACL2_PROMPT.fullmatch(prompt))
+            if self._candidate_counted:
+                self.candidate_seq += 1
+                async with self.prompt_condition:
+                    self.prompt_condition.notify_all()
 
     def _schedule_prompt_flush(self) -> None:
         """Schedule a delayed flush of the partial_line_buffer as a prompt.
@@ -1419,6 +1428,9 @@ class ACL2Session:
                 await self.merge_queue.put((timestamp, seq_id, "stdout", prompt_candidate))
                 self.last_prompt_text = prompt
                 self.prompt_seq += 1
+                if not self._candidate_counted:
+                    self._candidate_counted = True
+                    self.candidate_seq += 1
                 async with self.prompt_condition:
                     self.prompt_condition.notify_all()
                 _debug_log(f"_flush_prompt: confirmed prompt '{prompt_candidate}' (seq={self.prompt_seq})")
@@ -2643,8 +2655,9 @@ async def certify_acl2_book(
     Returns:
         Success/failure message with error details if failed
     """
-    # Remove .lisp extension if present
-    book_path = str(Path(file_path).with_suffix(""))
+    # Remove the .lisp extension if present, and nothing else, as cert.pl
+    # does: a book's name can have dots in it (data-v16.0.0)
+    book_path = file_path.removesuffix(".lisp")
     book_file = Path(book_path + ".lisp")
     if not book_file.is_file():
         where = ("" if book_file.is_absolute() else

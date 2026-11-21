@@ -135,6 +135,28 @@ async def test_certify_book_relative_path_not_found() -> None:
     assert os.getcwd() in text
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extension", ["", ".lisp"])
+async def test_certify_book_name_with_dots(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        extension: str) -> None:
+    """A book whose name has dots is certified, whether or not the path
+    given ends in .lisp.
+
+    Only a .lisp extension is removed from the path, as cert.pl does.
+    Whatever followed the last dot used to be removed, so that for the
+    book data-v16.0.0 the file data-v16.0.lisp was looked for.
+    """
+    monkeypatch.chdir(tmp_path)  # cert.pl writes Makefile-tmp here
+    name = "data-v16.0.0"
+    (tmp_path / f"{name}.lisp").write_text(
+        '(in-package "ACL2")\n(defun f (x) x)\n')
+    result = await call_tool("certify_book", {
+        "file_path": str(tmp_path / name) + extension, "jobs": 1})
+    assert "Success" in result[0].text
+    assert (tmp_path / f"{name}.cert").exists()
+
+
 def slow_book(directory: Path) -> str:
     """Write a book that takes a minute to certify; return its name.
 
