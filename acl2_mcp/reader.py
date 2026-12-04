@@ -429,13 +429,12 @@ class _Lexer:
         underscores and may be empty, and it stops at the first byte that
         can't continue the number (not at a token terminator).
 
-        Like ACL2's reader, this fails when the input ends after the
-        decimal point or in the exponent (sharp-f-read then unreads :eof).
+        The input may end anywhere in the number except in an exponent
+        that has no digits: sharp-f-read then returns the number read so
+        far (0 for #f alone).
         """
         data, j = self.data, i + 2
-        if j >= self.n:
-            raise self.error("input ends after #f", i, incomplete=True)
-        hex_digits = data[j] in b"xX"
+        hex_digits = j < self.n and data[j] in b"xX"
         if hex_digits:
             j += 1
         digits = b"0123456789abcdefABCDEF" if hex_digits else b"0123456789"
@@ -455,21 +454,16 @@ class _Lexer:
                 j += 1
             return j, count, negative
 
-        at_end = self.error("input ends inside #f", i, incomplete=True)
         j, _, _ = read_digits(j)
         if j < self.n and data[j] == ord("."):
             j, _, negative = read_digits(j + 1)
             if negative:
                 raise self.error("illegal sign after point in #f", i)
-            if j >= self.n:
-                raise at_end
         if j < self.n and data[j] in exponent_markers:
             digits = b"0123456789"
             j, count, _ = read_digits(j + 1)
             if count == 0:
                 raise self.error("empty exponent in #f", i)
-            if j >= self.n:
-                raise at_end
         return Lexeme("sharp-f-float", i, j)
 
     def skip_space(self, k: int) -> int:
